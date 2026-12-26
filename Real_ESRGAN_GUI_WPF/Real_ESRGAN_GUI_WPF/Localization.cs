@@ -33,6 +33,9 @@ namespace Real_ESRGAN_GUI_WPF
 
                     { "ErrorTitle",     "错误" },
                     { "UnsupportedFile","不支持的文件格式。请提供 JPG、PNG 或 WEBP 文件。" },
+                    { "ImageTooLarge",  "图片尺寸 {0}×{1}，按 {2}× 放大后约为 {3}×{4}（{5} 百万像素）。超过本机当前可用物理内存与所选 GPU 专用显存计算出的动态上界 {6} 百万像素，继续运行可能因显存或内存不足而崩溃。请先缩小或裁剪原图后重试。" },
+                    { "HardwareMemoryUnavailable", "无法读取本机可用的内存或显存：{0} 当前任务不会启动引擎；请检查图形驱动或 Vulkan 运行库后重试。" },
+                    { "EngineCrashed",  "Real-ESRGAN 引擎异常退出（退出码 {0}，0xC0000005 访问冲突）。常见原因是输入/输出图片过大导致显存或内存不足，或显卡驱动异常。请先缩小或裁剪图片，或改用支持较低倍数的模型后重试；如仍失败，请更新显卡驱动。" },
                     { "PermissionDenied","应用程序没有在 {0} 内运行的权限，错误为: {1}" },
                     { "ComponentsMissing","程序工作路径下 Real ESRGAN 组件不完整，无法启动处理流程。" },
                     { "ResourceMissing","没有找到资源: {0}" },
@@ -62,6 +65,9 @@ namespace Real_ESRGAN_GUI_WPF
 
                     { "ErrorTitle",     "錯誤" },
                     { "UnsupportedFile","不支持的文件格式。請提供 JPG、PNG 或 WEBP 文件。" },
+                    { "ImageTooLarge",  "圖片尺寸 {0}×{1}，按 {2}× 放大後約為 {3}×{4}（{5} 百萬像素）。超過本機目前可用實體記憶體與所選 GPU 專用顯示記憶體計算出的動態上界 {6} 百萬像素，繼續執行可能因顯示記憶體或記憶體不足而崩潰。請先縮小或裁切原圖後重試。" },
+                    { "HardwareMemoryUnavailable", "無法讀取本機可用的記憶體或顯示記憶體：{0} 目前工作不會啟動引擎；請檢查顯示卡驅動程式或 Vulkan 執行階段後重試。" },
+                    { "EngineCrashed",  "Real-ESRGAN 引擎異常退出（退出碼 {0}，0xC0000005 存取衝突）。常見原因是輸入/輸出圖片過大導致顯示記憶體或記憶體不足，或顯示卡驅動程式異常。請先縮小或裁切圖片，或改用支援較低倍數的模型後重試；如仍失敗，請更新顯示卡驅動程式。" },
                     { "PermissionDenied","應用程式沒有在 {0} 内運行的權限，錯誤為: {1}" },
                     { "ComponentsMissing","程式工作路徑下 Real ESRGAN 組件不完整，無法啓動處理流程。" },
                     { "ResourceMissing","沒有找到資源: {0}" },
@@ -91,6 +97,9 @@ namespace Real_ESRGAN_GUI_WPF
 
                     { "ErrorTitle",     "Error" },
                     { "UnsupportedFile","Unsupported file format. Please provide JPG, PNG, or WEBP files." },
+                    { "ImageTooLarge",  "Image size {0}×{1} at {2}× would produce about {3}×{4} ({5} megapixels), above the dynamic limit of {6} megapixels calculated from available physical memory and the selected GPU's dedicated VRAM. Resize or crop the source image before retrying." },
+                    { "HardwareMemoryUnavailable", "Could not read available memory or video memory on this machine: {0} The task did not start the engine; check the graphics driver or Vulkan runtime and try again." },
+                    { "EngineCrashed",  "The Real-ESRGAN engine terminated unexpectedly (exit code {0}, 0xC0000005 access violation). This usually means the input/output image is too large for available video or system memory, or the graphics driver failed. Resize or crop the image, or use a model with a lower scale, then try again; if it still fails, update the graphics driver." },
                     { "PermissionDenied","Permission denied to run the application in {0}, error message is: {1}" },
                     { "ComponentsMissing","The Real ESRGAN components in the working directory are incomplete." },
                     { "ResourceMissing","Resource not found: {0}" },

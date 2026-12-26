@@ -59,6 +59,10 @@ namespace Real_ESRGAN_GUI_WPF
         public static string Scale { get; set; } = "4";
         public static string Model { get; set; } = "realesrgan-x4plus";
         public static string Extension { get; set; } = "png";
+        /// <summary>本次任务选定的 Vulkan GPU 索引；-1 表示未选定。</summary>
+        public static int SelectedGpuIndex { get; set; } = -1;
+        /// <summary>本次动态上界（输出像素数），0 表示尚未计算。</summary>
+        public static long OutputPixelLimit { get; set; }
         public static bool HasPermission { get; set; }
         public static bool IsCreatedNewFolder { get; set; }
 

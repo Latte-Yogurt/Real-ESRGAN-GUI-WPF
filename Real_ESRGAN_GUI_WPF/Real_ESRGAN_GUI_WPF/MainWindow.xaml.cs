@@ -207,6 +207,11 @@ namespace Real_ESRGAN_GUI_WPF
                     allSucceeded = false;
                     continue;
                 }
+                if (!ValidateImageSize(file))
+                {
+                    allSucceeded = false;
+                    continue;
+                }
 
                 if (!RunRealesrganSync())
                     allSucceeded = false;
@@ -226,6 +231,8 @@ namespace Real_ESRGAN_GUI_WPF
                 SetInputFile(file);
                 if (!EnsureComponents()) break;
                 if (!ValidateExtension(file))
+                    continue;
+                if (!ValidateImageSize(file))
                     continue;
 
                 await RunRealesrganAsync().ConfigureAwait(true);
@@ -270,6 +277,55 @@ namespace Real_ESRGAN_GUI_WPF
                 return false;
             }
             return true;
+        }
+
+        /// <summary>
+        /// 在启动引擎前检查按当前倍数放大后的像素数，避免巨大的输出缓冲区导致引擎崩溃。
+        /// 读取不到尺寸时返回 true，让引擎按原有流程处理。
+        /// </summary>
+        private bool ValidateImageSize(string filePath)
+        {
+            int width;
+            int height;
+            if (!ImageSizeGuard.TryGetPixelSize(filePath, out width, out height))
+                return true;
+
+            int scale;
+            if (!int.TryParse(Parameters.Scale, out scale) || scale <= 0)
+                return true;
+
+            // 每批任务都按当前机器此刻的可用内存与显存重新计算本次动态上界，不使用固定经验上限。
+            ImageCapacityEstimate capacity = ImageCapacityEstimator.Estimate();
+            long maxOutputPixels = capacity.MaxOutputPixels;
+            Console.WriteLine("图片容量预算：" + capacity.Diagnostic);
+            if (!capacity.HasUsableBudget)
+            {
+                ShowMessage(string.Format(Localization.Get("HardwareMemoryUnavailable"),
+                            capacity.Diagnostic),
+                        Localization.Get("ErrorTitle"), MessageBoxImage.Error);
+                return false;
+            }
+
+            // 阈值和引擎使用同一 GPU 索引，避免探测一块卡、推理却用另一块卡。
+            Parameters.SelectedGpuIndex = capacity.GpuDeviceIndex;
+            Parameters.OutputPixelLimit = maxOutputPixels;
+
+            long outputWidth;
+            long outputHeight;
+            if (!ImageSizeGuard.ExceedsOutputLimit(width, height, scale,
+                                                    maxOutputPixels,
+                                                    out outputWidth, out outputHeight))
+            {
+                return true;
+            }
+
+            decimal outputMegapixels = (decimal)outputWidth * outputHeight / 1000000m;
+            decimal maxMegapixels = maxOutputPixels / 1000000m;
+            ShowMessage(string.Format(Localization.Get("ImageTooLarge"),
+                    width, height, scale, outputWidth, outputHeight,
+                    outputMegapixels.ToString("0.#"), maxMegapixels.ToString("0.#")),
+                Localization.Get("ErrorTitle"), MessageBoxImage.Error);
+            return false;
         }
 
         /// <summary>命令行批处理走同步路径，等待引擎结束。</summary>
@@ -367,6 +423,8 @@ namespace Real_ESRGAN_GUI_WPF
         {
             string arguments =
                 $"-i \"{Parameters.FilePath}\" -o \"{outputPath}\" -n {Parameters.Model} -s {Parameters.Scale}";
+            if (Parameters.SelectedGpuIndex >= 0)
+                arguments += " -g " + Parameters.SelectedGpuIndex;
 
             var startInfo = new ProcessStartInfo
             {
@@ -392,7 +450,19 @@ namespace Real_ESRGAN_GUI_WPF
         {
             if (result.ExitCode != 0)
             {
+                if (result.ExitCode == -1073741819)
+                {
+                    ShowMessage(string.Format(Localization.Get("EngineCrashed"), result.ExitCode),
+                                Localization.Get("ErrorTitle"), MessageBoxImage.Error);
+                    return false;
+                }
+
                 string detail = string.IsNullOrWhiteSpace(result.StdErr) ? result.StdOut : result.StdErr;
+                if (!string.IsNullOrEmpty(detail) && detail.Length > 1200)
+                {
+                    detail = detail.Substring(0, 600) + "\r\n...\r\n" +
+                             detail.Substring(detail.Length - 500);
+                }
                 ShowMessage($"Real-ESRGAN 执行失败（退出码 {result.ExitCode}）：{detail}",
                             Localization.Get("ErrorTitle"), MessageBoxImage.Error);
                 return false;
@@ -585,6 +655,7 @@ namespace Real_ESRGAN_GUI_WPF
 
             if (!EnsureComponents()) return;
             if (!ValidateExtension(dialog.FileName)) return;
+            if (!ValidateImageSize(dialog.FileName)) return;
             await RunRealesrganAsync();
         }
 
