@@ -57,7 +57,7 @@
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto" MinWidth="64"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="15"/>
             </Grid.ColumnDefinitions>
@@ -86,16 +86,9 @@
                       VerticalContentAlignment="Center"
                       SelectionChanged="ExtensionComboBox_SelectionChanged"/>
 
-            <CheckBox x:Name="HideProcessCheckBox" Grid.Row="7" Grid.Column="0"
-                      Content="后台运行"
-                      VerticalAlignment="Bottom"
-                      Checked="HideProcessCheckBox_Changed"
-                      Unchecked="HideProcessCheckBox_Changed" HorizontalAlignment="Left"/>
-            <Button x:Name="SaveConfigButton" Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="2"
-                    Content="保存配置"
-                    HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                    Padding="0,0" MinWidth="80" MinHeight="22"
-                    Click="SaveConfigButton_Click"/>
+            <TextBlock x:Name="ProcessText" Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="3"
+                      Text="就绪..." FontSize="15"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Grid>
     </Grid>
 </Window>

@@ -80,6 +80,8 @@
     </Compile>
     <Compile Include="ComponentManager.cs" />
     <Compile Include="ConfigManager.cs" />
+    <Compile Include="EngineJob.cs" />
+    <Compile Include="EngineProgress.cs" />
     <Compile Include="Localization.cs" />
     <Compile Include="MainWindow.xaml.cs">
       <DependentUpon>MainWindow.xaml</DependentUpon>
@@ -88,6 +90,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Parameters.cs" />
+    <Compile Include="VulkanGuard.cs" />
     <Compile Include="Properties\AssemblyInfo.cs">
       <SubType>Code</SubType>
     </Compile>

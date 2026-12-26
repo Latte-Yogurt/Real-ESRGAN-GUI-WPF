@@ -3,6 +3,8 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
@@ -17,8 +19,27 @@ namespace Real_ESRGAN_GUI_WPF
         // 界面初始化期间屏蔽各种 SelectedIndexChanged 事件
         private bool _isUiReady;
 
+        // 窗口是否真的显示过。命令行批处理模式下窗口不会显示，
+        // 此时 Left/Top 仍是 NaN，不能拿来保存位置
+        private bool _isWindowShown;
+
+        // 当前是否有处理任务在执行，避免重复触发并过滤过期的进度刷新
+        private bool _isProcessing;
+
+        // 正在运行的引擎子进程；窗口关闭时强制结束，避免主进程退出后残留孤儿进程
+        private Process _engineProcess;
+
+        // 窗口正在关闭：此时主动结束引擎导致的非零退出不应再弹错误框
+        private bool _isClosing;
+
+        // 命令行批处理失败时向操作系统报告的退出码
+        private int _exitCode;
+
         /// <summary>为 true 时表示本次启动只是处理命令行文件，不需要显示窗口。</summary>
         public bool CloseRequested { get; private set; }
+
+        /// <summary>命令行批处理失败时为 1，成功时为 0。</summary>
+        public int ExitCode { get { return _exitCode; } }
 
         public MainWindow(string[] args)
         {
@@ -31,6 +52,7 @@ namespace Real_ESRGAN_GUI_WPF
             if (!Parameters.HasPermission)
             {
                 ShowPermissionError(Parameters.WorkPath, permissionError);
+                _exitCode = 1;
                 CloseRequested = true;
                 return;
             }
@@ -43,21 +65,23 @@ namespace Real_ESRGAN_GUI_WPF
             Parameters.Scale = ConfigManager.GetScale(Parameters.XmlPath);
             Parameters.Model = ConfigManager.GetModel(Parameters.XmlPath);
             Parameters.Extension = ConfigManager.GetExtension(Parameters.XmlPath);
-            Parameters.ProcessHidden = ConfigManager.GetProcessHidden(Parameters.XmlPath);
 
             ApplyLanguage();
             BuildModelMenu();
             BuildExtensionMenu();
             BuildScaleMenu();
-            HideProcessCheckBox.IsChecked = Parameters.ProcessHidden;
 
             _isUiReady = true;
 
             if (!ComponentManager.AllPresent())
             {
                 ComponentManager.ExtractAll();
-                if (!Parameters.IsCreatedNewFolder)
+                if (!ComponentManager.AllPresent())
                 {
+                    ShowMessage(Localization.Get("ComponentsMissing"),
+                                Localization.Get("ErrorTitle"),
+                                MessageBoxImage.Error);
+                    _exitCode = 1;
                     CloseRequested = true;
                     return;
                 }
@@ -65,7 +89,8 @@ namespace Real_ESRGAN_GUI_WPF
 
             if (args != null && args.Length > 0)
             {
-                RunBatch(args);
+                // 命令行模式走同步路径，窗口还没显示过，不需要异步刷新进度
+                _exitCode = RunBatchSync(args) ? 0 : 1;
                 CloseRequested = true;
             }
         }
@@ -87,8 +112,8 @@ namespace Real_ESRGAN_GUI_WPF
             ScaleLabel.Text = Localization.Get("Scale");
             ModelLabel.Text = Localization.Get("Model");
             ExtensionLabel.Text = Localization.Get("Extension");
-            HideProcessCheckBox.Content = Localization.Get("HideProcess");
-            SaveConfigButton.Content = Localization.Get("SaveConfig");
+            if (!_isProcessing)
+                ProcessText.Text = Localization.Get("StatusReady");
         }
 
         // ---------- 下拉菜单构建 ----------
@@ -162,36 +187,74 @@ namespace Real_ESRGAN_GUI_WPF
 
         // ---------- 主流程 ----------
 
-        private void RunBatch(string[] files)
+        /// <summary>命令行/同步路径：逐个文件跑完，不刷新界面进度。</summary>
+        private bool RunBatchSync(string[] files)
+        {
+            if (files == null || files.Length == 0) return true;
+            if (files.Any(string.IsNullOrEmpty)) return false;
+
+            bool allSucceeded = true;
+            foreach (var file in files)
+            {
+                SetInputFile(file);
+                if (!EnsureComponents())
+                {
+                    allSucceeded = false;
+                    break;
+                }
+                if (!ValidateExtension(file))
+                {
+                    allSucceeded = false;
+                    continue;
+                }
+
+                if (!RunRealesrganSync())
+                    allSucceeded = false;
+            }
+
+            return allSucceeded;
+        }
+
+        /// <summary>界面/异步路径：逐个文件处理，实时刷新进度文字。</summary>
+        private async Task RunBatchAsync(string[] files)
         {
             if (files == null || files.Length == 0) return;
             if (files.Any(string.IsNullOrEmpty)) return;
 
-            Parameters.IsMultipleFiles = files.Length > 1;
-
             foreach (var file in files)
             {
-                Parameters.FilePath = file;
-                Parameters.FileName = Path.GetFileNameWithoutExtension(file);
-                Parameters.DirectoryPath = Path.GetDirectoryName(file);
-
-                if (!ComponentManager.AllPresent())
-                {
-                    ComponentManager.ExtractAll();
-                    if (!Parameters.IsCreatedNewFolder)
-                    {
-                        ShowMessage(Localization.Get("ComponentsMissing"),
-                                    Localization.Get("ErrorTitle"),
-                                    MessageBoxImage.Error);
-                        break;
-                    }
-                }
-
+                SetInputFile(file);
+                if (!EnsureComponents()) break;
                 if (!ValidateExtension(file))
                     continue;
 
-                RunRealesrgan();
+                await RunRealesrganAsync().ConfigureAwait(true);
             }
+        }
+
+        private static void SetInputFile(string file)
+        {
+            // 命令行传入的相对路径必须按当前工作目录解析成绝对路径，
+            // 否则引擎在自身目录（WorkingDirectory）下会找不到输入文件
+            var fullPath = Path.GetFullPath(file);
+            Parameters.FilePath = fullPath;
+            Parameters.FileName = Path.GetFileNameWithoutExtension(fullPath);
+            Parameters.DirectoryPath = Path.GetDirectoryName(fullPath);
+        }
+
+        private bool EnsureComponents()
+        {
+            if (ComponentManager.AllPresent()) return true;
+
+            ComponentManager.ExtractAll();
+            if (!ComponentManager.AllPresent())
+            {
+                ShowMessage(Localization.Get("ComponentsMissing"),
+                            Localization.Get("ErrorTitle"),
+                            MessageBoxImage.Error);
+                return false;
+            }
+            return true;
         }
 
         private bool ValidateExtension(string filePath)
@@ -209,15 +272,99 @@ namespace Real_ESRGAN_GUI_WPF
             return true;
         }
 
-        private void RunRealesrgan()
+        /// <summary>命令行批处理走同步路径，等待引擎结束。</summary>
+        private bool RunRealesrganSync()
         {
-            string timestamp = DateTime.Now.ToString("HH-mm-ss");
+            if (_isProcessing) return false;
 
-            // 上一次处理留下的时间戳会被剥离，避免反复处理时后缀叠加
-            string baseName = Regex.Replace(Parameters.FileName, @"_\d{2}-\d{2}-\d{2}$", "");
+            string outputPath = BuildOutputPath(out _);
+            var startInfo = BuildStartInfo(outputPath);
+
+            _isProcessing = true;
+            bool success = false;
+            try
+            {
+                var result = RunEngine(startInfo);
+
+                // 少数机器上问题出在 ICD 本身而非图层，此时退回到只用 NVIDIA 的 ICD 再试一次
+                if (result.ExitCode != 0
+                    && LooksLikeGpuDeviceFailure(result.StdErr, result.StdOut)
+                    && VulkanGuard.TryRestrictToNvidia(startInfo))
+                {
+                    result = RunEngine(startInfo);
+                }
+
+                if (!_isClosing)
+                    success = HandleEngineResult(outputPath, result);
+            }
+            catch (Exception ex)
+            {
+                if (!_isClosing)
+                    ShowMessage($"启动 Real-ESRGAN 失败：{ex.Message}",
+                                Localization.Get("ErrorTitle"), MessageBoxImage.Error);
+            }
+            finally
+            {
+                _isProcessing = false;
+                ResetProcessText();
+            }
+
+            return success;
+        }
+
+        /// <summary>界面触发时走异步路径，边读引擎输出边刷新进度文字。</summary>
+        private async Task RunRealesrganAsync()
+        {
+            if (_isProcessing) return;
+
+            string outputPath = BuildOutputPath(out _);
+            var startInfo = BuildStartInfo(outputPath);
+
+            _isProcessing = true;
+            try
+            {
+                var result = await RunEngineAsync(startInfo, true);
+
+                // 少数机器上问题出在 ICD 本身而非图层，此时退回到只用 NVIDIA 的 ICD 再试一次
+                if (result.ExitCode != 0
+                    && LooksLikeGpuDeviceFailure(result.StdErr, result.StdOut)
+                    && VulkanGuard.TryRestrictToNvidia(startInfo))
+                {
+                    result = await RunEngineAsync(startInfo, true);
+                }
+
+                if (!_isClosing)
+                    HandleEngineResult(outputPath, result);
+            }
+            catch (Exception ex)
+            {
+                if (!_isClosing)
+                    ShowMessage($"启动 Real-ESRGAN 失败：{ex.Message}",
+                                Localization.Get("ErrorTitle"), MessageBoxImage.Error);
+            }
+            finally
+            {
+                _isProcessing = false;
+                ResetProcessText();
+            }
+        }
+
+        /// <summary>生成输出文件路径与对应的启动参数。</summary>
+        private string BuildOutputPath(out string timestamp)
+        {
+            timestamp = DateTime.Now.ToString("HH-mm-ss");
+
+            // 上一次处理留下的完整后缀（_x倍数_时间戳）会被剥离，避免反复处理时后缀叠加；
+            // 用户原文件名里恰好包含“_时间戳”时则保留。
+            string baseName = Regex.Replace(
+                Parameters.FileName, @"_x[234]_\d{2}-\d{2}-\d{2}$", "",
+                RegexOptions.IgnoreCase);
             string outputName = $"{baseName}_x{Parameters.Scale}_{timestamp}.{Parameters.Extension}";
-            string outputPath = Path.Combine(Parameters.DirectoryPath, outputName);
+            return Path.Combine(Parameters.DirectoryPath, outputName);
+        }
 
+        private ProcessStartInfo BuildStartInfo(string outputPath)
+        {
             string arguments =
                 $"-i \"{Parameters.FilePath}\" -o \"{outputPath}\" -n {Parameters.Model} -s {Parameters.Scale}";
 
@@ -226,31 +373,179 @@ namespace Real_ESRGAN_GUI_WPF
                 FileName = Parameters.RealesrganPath,
                 Arguments = arguments,
                 UseShellExecute = false,
-                CreateNoWindow = HideProcessCheckBox.IsChecked == true,
+                // 引擎输出已被重定向，始终不创建控制台窗口，避免弹出版 cmd 窗口
+                CreateNoWindow = true,
                 RedirectStandardOutput = true,
-                RedirectStandardError = true
+                RedirectStandardError = true,
+
+                // 引擎按自身所在目录去找 models\，显式指定工作目录可避免路径歧义
+                WorkingDirectory = Parameters.RealesrganFolderPath
             };
+
+            // 双显卡（核显 + 独显）机器上，AMD 显卡驱动自带的 Vulkan 图层会破坏物理设备枚举，
+            // 导致引擎直接报 "invalid gpu device"。这里只给引擎子进程套上环境变量，不动系统设置。
+            VulkanGuard.Apply(startInfo);
+            return startInfo;
+        }
+
+        private bool HandleEngineResult(string outputPath, EngineResult result)
+        {
+            if (result.ExitCode != 0)
+            {
+                string detail = string.IsNullOrWhiteSpace(result.StdErr) ? result.StdOut : result.StdErr;
+                ShowMessage($"Real-ESRGAN 执行失败（退出码 {result.ExitCode}）：{detail}",
+                            Localization.Get("ErrorTitle"), MessageBoxImage.Error);
+                return false;
+            }
+            else if (!File.Exists(outputPath) && !File.Exists(outputPath + ".png"))
+            {
+                // 引擎在输入损坏等情况下仍可能返回 0，但不会生成输出文件；
+                // 输入带 alpha 且目标为 jpg/webp 时引擎会改为输出 .png 后缀，需一并排查
+                ShowMessage($"Real-ESRGAN 没有生成输出文件：{outputPath}",
+                            Localization.Get("ErrorTitle"), MessageBoxImage.Error);
+                return false;
+            }
+
+            return true;
+        }
+
+        private sealed class EngineResult
+        {
+            public int ExitCode;
+            public string StdErr = string.Empty;
+            public string StdOut = string.Empty;
+        }
+
+        /// <summary>启动引擎并等待结束，同时取回标准输出与错误输出。</summary>
+        private EngineResult RunEngine(ProcessStartInfo startInfo)
+        {
+            using (var proc = Process.Start(startInfo))
+            {
+                // 放进 Job：主进程正常退出、被结束或崩溃时引擎随之终止，不留孤儿进程
+                EngineJob.Assign(proc);
+
+                _engineProcess = proc;
+                try
+                {
+                    // 两个流同时读，否则引擎输出较多时可能互相堵塞
+                    var errTask = proc.StandardError.ReadToEndAsync();
+                    var outTask = proc.StandardOutput.ReadToEndAsync();
+
+                    proc.WaitForExit();
+
+                    return new EngineResult
+                    {
+                        ExitCode = proc.ExitCode,
+                        StdErr = errTask.Result,
+                        StdOut = outTask.Result
+                    };
+                }
+                finally
+                {
+                    _engineProcess = null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 启动引擎并异步逐行读取 stderr（引擎的百分比进度写在错误输出上），
+        /// 读到一行就刷新一次 ProcessText；同时完整收集 stdout/stderr 供失败诊断。
+        /// </summary>
+        private async Task<EngineResult> RunEngineAsync(ProcessStartInfo startInfo, bool reportProgress)
+        {
+            using (var proc = Process.Start(startInfo))
+            {
+                // 放进 Job：主进程正常退出、被结束或崩溃时引擎随之终止，不留孤儿进程
+                EngineJob.Assign(proc);
+
+                _engineProcess = proc;
+                try
+                {
+                    // 两个流同时读，否则引擎输出较多时可能互相堵塞
+                    var errTask = ReadStreamAsync(proc.StandardError, reportProgress);
+                    var outTask = proc.StandardOutput.ReadToEndAsync();
+
+                    await Task.Run(() => proc.WaitForExit()).ConfigureAwait(false);
+
+                    return new EngineResult
+                    {
+                        ExitCode = proc.ExitCode,
+                        StdErr = await errTask.ConfigureAwait(false),
+                        StdOut = await outTask.ConfigureAwait(false)
+                    };
+                }
+                finally
+                {
+                    _engineProcess = null;
+                }
+            }
+        }
+
+        private async Task<string> ReadStreamAsync(StreamReader reader, bool reportProgress)
+        {
+            var sb = new StringBuilder();
+            string line;
+            while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+            {
+                sb.AppendLine(line);
+                if (reportProgress)
+                    TryReportProgress(line);
+            }
+            return sb.ToString();
+        }
+
+        private void TryReportProgress(string line)
+        {
+            int percent;
+            if (!EngineProgress.TryParsePercent(line, out percent)) return;
+            if (_isClosing) return;
+
+            int current = percent;
+            try
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_isProcessing && !_isClosing)
+                        ProcessText.Text = string.Format(Localization.Get("StatusProcessing"), current);
+                }));
+            }
+            catch
+            {
+                // 窗口已关闭、Dispatcher 已停止时忽略过期的进度刷新
+            }
+        }
+
+        private void ResetProcessText()
+        {
+            if (_isClosing) return;
+            ProcessText.Text = Localization.Get("StatusReady");
+        }
+
+        /// <summary>判断失败原因是否是 Vulkan 设备枚举失败。</summary>
+        private static bool LooksLikeGpuDeviceFailure(string stderr, string stdout)
+        {
+            string text = (stderr ?? string.Empty) + "\n" + (stdout ?? string.Empty);
+
+            return text.IndexOf("invalid gpu device", StringComparison.OrdinalIgnoreCase) >= 0
+                || text.IndexOf("vkEnumeratePhysicalDevices failed", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// 主进程退出前调用（关闭窗口 / 进程退出事件）：若引擎还在运行就强制结束，
+        /// 防止主进程被关闭或崩溃后 realesrgan.exe 作为孤儿进程继续跑。
+        /// </summary>
+        public void KillEngineIfRunning()
+        {
+            var proc = _engineProcess;
+            if (proc == null) return;
 
             try
             {
-                using (var proc = Process.Start(startInfo))
-                {
-                    string stderr = proc.StandardError.ReadToEnd();
-                    string stdout = proc.StandardOutput.ReadToEnd();
-                    proc.WaitForExit();
-
-                    if (proc.ExitCode != 0)
-                    {
-                        string detail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
-                        ShowMessage($"Real-ESRGAN 执行失败（退出码 {proc.ExitCode}）：{detail}",
-                                    Localization.Get("ErrorTitle"), MessageBoxImage.Error);
-                    }
-                }
+                if (!proc.HasExited) proc.Kill();
             }
-            catch (Exception ex)
+            catch
             {
-                ShowMessage($"启动 Real-ESRGAN 失败：{ex.Message}",
-                            Localization.Get("ErrorTitle"), MessageBoxImage.Error);
+                // 进程已经退出或句柄失效，忽略
             }
         }
 
@@ -275,27 +570,7 @@ namespace Real_ESRGAN_GUI_WPF
             Parameters.Extension = ExtensionComboBox.SelectedItem?.ToString() ?? "png";
         }
 
-        private void HideProcessCheckBox_Changed(object sender, RoutedEventArgs e)
-        {
-            Parameters.ProcessHidden = HideProcessCheckBox.IsChecked == true;
-        }
-
-        private void SaveConfigButton_Click(object sender, RoutedEventArgs e)
-        {
-            ConfigManager.Update(Parameters.XmlPath, "Language", Parameters.CurrentLanguage);
-            ConfigManager.Update(Parameters.XmlPath, "Scale", Parameters.Scale);
-            ConfigManager.Update(Parameters.XmlPath, "Model", Parameters.Model);
-            ConfigManager.Update(Parameters.XmlPath, "Extension", Parameters.Extension);
-            ConfigManager.Update(Parameters.XmlPath, "ProcessHidden",
-                Parameters.ProcessHidden.ToString().ToLowerInvariant());
-            SaveLocation();
-
-            ShowMessage(Localization.Get("ConfigSaved"),
-                        Localization.Get("NoticeTitle"),
-                        MessageBoxImage.Information);
-        }
-
-        private void FileOpenMenu_Click(object sender, RoutedEventArgs e)
+        private async void FileOpenMenu_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new OpenFileDialog
             {
@@ -308,25 +583,13 @@ namespace Real_ESRGAN_GUI_WPF
             Parameters.FileName = Path.GetFileNameWithoutExtension(dialog.FileName);
             Parameters.DirectoryPath = Path.GetDirectoryName(dialog.FileName);
 
-            if (!ComponentManager.AllPresent())
-            {
-                ComponentManager.ExtractAll();
-                if (!Parameters.IsCreatedNewFolder)
-                {
-                    ShowMessage(Localization.Get("ComponentsMissing"),
-                                Localization.Get("ErrorTitle"),
-                                MessageBoxImage.Error);
-                    return;
-                }
-            }
-
+            if (!EnsureComponents()) return;
             if (!ValidateExtension(dialog.FileName)) return;
-            RunRealesrgan();
+            await RunRealesrganAsync();
         }
 
         private void FileExitMenu_Click(object sender, RoutedEventArgs e)
         {
-            SaveLocation();
             Close();
         }
 
@@ -370,21 +633,24 @@ namespace Real_ESRGAN_GUI_WPF
             e.Handled = true;
         }
 
-        private void Window_Drop(object sender, DragEventArgs e)
+        private async void Window_Drop(object sender, DragEventArgs e)
         {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
 
             var files = (string[])e.Data.GetData(DataFormats.FileDrop);
             if (files == null || files.Length == 0) return;
 
-            RunBatch(files);
             e.Handled = true;
+            await RunBatchAsync(files);
         }
 
-        // ---------- 窗口位置 ----------
+        // ---------- 窗口位置与配置自动保存 ----------
 
         private void Window_Loaded(object sender, RoutedEventArgs e)
         {
+            // 窗口真正显示过才允许回写位置，见 SaveLocation 的说明
+            _isWindowShown = true;
+
             double screenW = SystemParameters.PrimaryScreenWidth;
             double screenH = SystemParameters.PrimaryScreenHeight;
 
@@ -422,13 +688,34 @@ namespace Real_ESRGAN_GUI_WPF
                    y >= virtualTop - 10 && y <= virtualBottom - 50;
         }
 
+        /// <summary>
+        /// 窗口关闭（按钮、菜单退出、Alt+F4、任务栏关闭等）时自动保存配置。
+        /// 原来的“保存配置”按钮已删除，改为关闭时统一在此写入。
+        /// </summary>
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            _isClosing = true;
+            KillEngineIfRunning();
+            SaveSettings();
             SaveLocation();
+        }
+
+        /// <summary>保存当前界面选择（语言/倍数/模型/格式）。</summary>
+        private void SaveSettings()
+        {
+            ConfigManager.Update(Parameters.XmlPath, "Language", Parameters.CurrentLanguage);
+            ConfigManager.Update(Parameters.XmlPath, "Scale", Parameters.Scale);
+            ConfigManager.Update(Parameters.XmlPath, "Model", Parameters.Model);
+            ConfigManager.Update(Parameters.XmlPath, "Extension", Parameters.Extension);
         }
 
         private void SaveLocation()
         {
+            // 命令行批处理模式下窗口从未显示，Left/Top 还是 NaN，
+            // 此时回写会把用户保存的窗口位置冲掉，所以这里必须跳过
+            if (!_isWindowShown) return;
+            if (double.IsNaN(Left) || double.IsNaN(Top)) return;
+
             ConfigManager.Update(Parameters.XmlPath, "LocationX", ((int)Left).ToString());
             ConfigManager.Update(Parameters.XmlPath, "LocationY", ((int)Top).ToString());
             ConfigManager.Update(Parameters.XmlPath, "ScreenWidth",

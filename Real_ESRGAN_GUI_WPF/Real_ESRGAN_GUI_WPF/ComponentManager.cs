@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Reflection;
 
@@ -9,6 +9,9 @@ namespace Real_ESRGAN_GUI_WPF
     /// </summary>
     public static class ComponentManager
     {
+        // 首次验证通过后缓存结果；文件仍在时后续调用无需重复读取约 130 MB 内容
+        private static bool _allPresentVerified;
+
         public static bool CheckPathWritable(string path, out Exception error)
         {
             error = null;
@@ -37,7 +40,7 @@ namespace Real_ESRGAN_GUI_WPF
 
         public static bool AllPresent()
         {
-            return File.Exists(Parameters.RealesrganPath)
+            bool filesExist = File.Exists(Parameters.RealesrganPath)
                 && File.Exists(Parameters.Vcomp140Path)
                 && File.Exists(Parameters.Vcomp140dPath)
                 && Directory.Exists(Parameters.ModelsPath)
@@ -51,10 +54,88 @@ namespace Real_ESRGAN_GUI_WPF
                 && File.Exists(Parameters.RealesrganX4PlusParam)
                 && File.Exists(Parameters.RealesrganX4PlusAnimeBin)
                 && File.Exists(Parameters.RealesrganX4PlusAnimeParam);
+
+            if (!filesExist)
+            {
+                _allPresentVerified = false;
+                return false;
+            }
+
+            if (_allPresentVerified) return true;
+
+            _allPresentVerified = AllComponentsCurrent();
+            return _allPresentVerified;
+        }
+
+        /// <summary>
+        /// 本地引擎是否与程序内嵌的那一份一致。
+        /// 不一致说明程序升级过而本地还留着旧版本，需要重新解压。
+        /// </summary>
+        public static bool IsEngineCurrent()
+        {
+            return IsComponentCurrent(Parameters.RealesrganPath,
+                "Real_ESRGAN_GUI_WPF.Resources.realesrgan.exe");
+        }
+
+        /// <summary>逐个核对所有缓存组件，缺失或任意字节不同都视为需要重新解压。</summary>
+        private static bool AllComponentsCurrent()
+        {
+            return IsComponentCurrent(Parameters.RealesrganPath,
+                       "Real_ESRGAN_GUI_WPF.Resources.realesrgan.exe")
+                && IsComponentCurrent(Parameters.Vcomp140Path,
+                       "Real_ESRGAN_GUI_WPF.Resources.vcomp140.dll")
+                && IsComponentCurrent(Parameters.Vcomp140dPath,
+                       "Real_ESRGAN_GUI_WPF.Resources.vcomp140d.dll")
+                && IsComponentCurrent(Parameters.RealesrAnimeV3X2Bin,
+                       "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x2.bin")
+                && IsComponentCurrent(Parameters.RealesrAnimeV3X2Param,
+                       "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x2.param")
+                && IsComponentCurrent(Parameters.RealesrAnimeV3X3Bin,
+                       "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x3.bin")
+                && IsComponentCurrent(Parameters.RealesrAnimeV3X3Param,
+                       "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x3.param")
+                && IsComponentCurrent(Parameters.RealesrAnimeV3X4Bin,
+                       "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x4.bin")
+                && IsComponentCurrent(Parameters.RealesrAnimeV3X4Param,
+                       "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x4.param")
+                && IsComponentCurrent(Parameters.RealesrganX4PlusBin,
+                       "Real_ESRGAN_GUI_WPF.Resources.models.realesrgan-x4plus.bin")
+                && IsComponentCurrent(Parameters.RealesrganX4PlusParam,
+                       "Real_ESRGAN_GUI_WPF.Resources.models.realesrgan-x4plus.param")
+                && IsComponentCurrent(Parameters.RealesrganX4PlusAnimeBin,
+                       "Real_ESRGAN_GUI_WPF.Resources.models.realesrgan-x4plus-anime.bin")
+                && IsComponentCurrent(Parameters.RealesrganX4PlusAnimeParam,
+                       "Real_ESRGAN_GUI_WPF.Resources.models.realesrgan-x4plus-anime.param");
+        }
+
+        private static bool IsComponentCurrent(string targetPath, string resourceName)
+        {
+            try
+            {
+                if (!File.Exists(targetPath)) return false;
+
+                using (var embedded = OpenEmbeddedStream(resourceName))
+                {
+                    if (embedded == null) return false;
+
+                    using (var onDisk = new FileStream(targetPath, FileMode.Open,
+                                                       FileAccess.Read, FileShare.Read))
+                    {
+                        return SameContent(embedded, onDisk);
+                    }
+                }
+            }
+            catch
+            {
+                // 读取失败时按不一致处理，让解压流程尝试恢复
+                return false;
+            }
         }
 
         public static void ExtractAll()
         {
+            _allPresentVerified = false;
+
             if (!Directory.Exists(Parameters.RealesrganFolderPath))
             {
                 Parameters.IsCreatedNewFolder = CreateFolder(Parameters.RealesrganFolderPath);
@@ -63,11 +144,11 @@ namespace Real_ESRGAN_GUI_WPF
             if (!Directory.Exists(Parameters.RealesrganFolderPath))
                 return;
 
-            ExtractIfMissing(Parameters.RealesrganPath,
+            ExtractIfOutdated(Parameters.RealesrganPath,
                 "Real_ESRGAN_GUI_WPF.Resources.realesrgan.exe");
-            ExtractIfMissing(Parameters.Vcomp140Path,
+            ExtractIfOutdated(Parameters.Vcomp140Path,
                 "Real_ESRGAN_GUI_WPF.Resources.vcomp140.dll");
-            ExtractIfMissing(Parameters.Vcomp140dPath,
+            ExtractIfOutdated(Parameters.Vcomp140dPath,
                 "Real_ESRGAN_GUI_WPF.Resources.vcomp140d.dll");
 
             if (!Directory.Exists(Parameters.ModelsPath))
@@ -80,32 +161,76 @@ namespace Real_ESRGAN_GUI_WPF
 
             FixFolderAttributes(Parameters.ModelsPath);
 
-            ExtractIfMissing(Parameters.RealesrAnimeV3X2Bin,
+            ExtractIfOutdated(Parameters.RealesrAnimeV3X2Bin,
                 "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x2.bin");
-            ExtractIfMissing(Parameters.RealesrAnimeV3X2Param,
+            ExtractIfOutdated(Parameters.RealesrAnimeV3X2Param,
                 "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x2.param");
-            ExtractIfMissing(Parameters.RealesrAnimeV3X3Bin,
+            ExtractIfOutdated(Parameters.RealesrAnimeV3X3Bin,
                 "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x3.bin");
-            ExtractIfMissing(Parameters.RealesrAnimeV3X3Param,
+            ExtractIfOutdated(Parameters.RealesrAnimeV3X3Param,
                 "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x3.param");
-            ExtractIfMissing(Parameters.RealesrAnimeV3X4Bin,
+            ExtractIfOutdated(Parameters.RealesrAnimeV3X4Bin,
                 "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x4.bin");
-            ExtractIfMissing(Parameters.RealesrAnimeV3X4Param,
+            ExtractIfOutdated(Parameters.RealesrAnimeV3X4Param,
                 "Real_ESRGAN_GUI_WPF.Resources.models.realesr-animevideov3-x4.param");
-            ExtractIfMissing(Parameters.RealesrganX4PlusBin,
+            ExtractIfOutdated(Parameters.RealesrganX4PlusBin,
                 "Real_ESRGAN_GUI_WPF.Resources.models.realesrgan-x4plus.bin");
-            ExtractIfMissing(Parameters.RealesrganX4PlusParam,
+            ExtractIfOutdated(Parameters.RealesrganX4PlusParam,
                 "Real_ESRGAN_GUI_WPF.Resources.models.realesrgan-x4plus.param");
-            ExtractIfMissing(Parameters.RealesrganX4PlusAnimeBin,
+            ExtractIfOutdated(Parameters.RealesrganX4PlusAnimeBin,
                 "Real_ESRGAN_GUI_WPF.Resources.models.realesrgan-x4plus-anime.bin");
-            ExtractIfMissing(Parameters.RealesrganX4PlusAnimeParam,
+            ExtractIfOutdated(Parameters.RealesrganX4PlusAnimeParam,
                 "Real_ESRGAN_GUI_WPF.Resources.models.realesrgan-x4plus-anime.param");
+
+            _allPresentVerified = false;
         }
 
-        private static void ExtractIfMissing(string targetPath, string resourceName)
+        /// <summary>
+        /// 组件版本变了就覆盖重装。
+        ///
+        /// 旧的 ExtractIfMissing 只在文件缺失时才解压，升级程序后本地那份旧引擎
+        /// 仍然会被继续使用，bug 改不掉。这里按内容判断，版本不同就重新解压。
+        /// </summary>
+        private static void ExtractIfOutdated(string targetPath, string resourceName)
         {
-            if (!File.Exists(targetPath))
+            try
+            {
+                if (File.Exists(targetPath) && IsComponentCurrent(targetPath, resourceName))
+                    return;
+
                 ExtractResource(resourceName, targetPath);
+            }
+            catch
+            {
+                // 覆盖失败时保持原样，调用方稍后通过 AllPresent 报告组件仍不完整
+            }
+        }
+
+        /// <summary>逐字节比较两个流的内容。</summary>
+        private static bool SameContent(Stream a, Stream b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+
+            byte[] bufferA = new byte[81920];
+            byte[] bufferB = new byte[81920];
+            while (true)
+            {
+                int readA = a.Read(bufferA, 0, bufferA.Length);
+                if (readA == 0) return b.ReadByte() == -1;
+
+                int totalReadB = 0;
+                while (totalReadB < readA)
+                {
+                    int readB = b.Read(bufferB, totalReadB, readA - totalReadB);
+                    if (readB == 0) return false;
+                    totalReadB += readB;
+                }
+
+                for (int i = 0; i < readA; i++)
+                {
+                    if (bufferA[i] != bufferB[i]) return false;
+                }
+            }
         }
 
         private static bool CreateFolder(string path)
@@ -135,12 +260,17 @@ namespace Real_ESRGAN_GUI_WPF
                 di.Attributes = FileAttributes.Normal;
         }
 
+        /// <summary>打开程序内嵌资源流。</summary>
+        private static Stream OpenEmbeddedStream(string resourceName)
+        {
+            return Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName);
+        }
+
         private static void ExtractResource(string resourceName, string outputPath)
         {
-            using (var stream = Assembly.GetExecutingAssembly()
-                                        .GetManifestResourceStream(resourceName))
+            using (var source = OpenEmbeddedStream(resourceName))
             {
-                if (stream == null)
+                if (source == null)
                 {
                     ShowMessage(string.Format(Localization.Get("ResourceMissing"), resourceName),
                                 Localization.Get("ErrorTitle"),
@@ -150,7 +280,7 @@ namespace Real_ESRGAN_GUI_WPF
 
                 using (var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write))
                 {
-                    stream.CopyTo(fs);
+                    source.CopyTo(fs);
                 }
             }
         }

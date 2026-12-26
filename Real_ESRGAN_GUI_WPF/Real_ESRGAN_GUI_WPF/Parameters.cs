@@ -59,9 +59,7 @@ namespace Real_ESRGAN_GUI_WPF
         public static string Scale { get; set; } = "4";
         public static string Model { get; set; } = "realesrgan-x4plus";
         public static string Extension { get; set; } = "png";
-        public static bool ProcessHidden { get; set; }
         public static bool HasPermission { get; set; }
-        public static bool IsMultipleFiles { get; set; }
         public static bool IsCreatedNewFolder { get; set; }
 
         // 上次运行时的屏幕信息，用来判断是否应该恢复窗口位置

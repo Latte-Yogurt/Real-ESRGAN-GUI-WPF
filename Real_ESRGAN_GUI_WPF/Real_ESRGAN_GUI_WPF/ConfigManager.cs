@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Xml;
@@ -56,8 +56,7 @@ namespace Real_ESRGAN_GUI_WPF
                         new XElement("ScreenHeight", 0),
                         new XElement("Scale", "4"),
                         new XElement("Model", "realesrgan-x4plus"),
-                        new XElement("Extension", "png"),
-                        new XElement("ProcessHidden", "false")));
+                        new XElement("Extension", "png")));
 
                 doc.Save(path);
             }
@@ -71,6 +70,15 @@ namespace Real_ESRGAN_GUI_WPF
 
         public static void Update(string path, string key, string value)
         {
+            if (TryUpdate(path, key, value)) return;
+
+            // 配置损坏或不存在时就重建一份，再把这次要写的值补上
+            CreateDefault(path);
+            TryUpdate(path, key, value);
+        }
+
+        private static bool TryUpdate(string path, string key, string value)
+        {
             try
             {
                 var doc = XDocument.Load(path);
@@ -82,11 +90,11 @@ namespace Real_ESRGAN_GUI_WPF
                     doc.Root?.Add(new XElement(key, value));
 
                 doc.Save(path);
+                return true;
             }
             catch
             {
-                // 写不进去就重建一份，尽量避免配置文件彻底崩掉
-                CreateDefault(path);
+                return false;
             }
         }
 
@@ -148,14 +156,6 @@ namespace Real_ESRGAN_GUI_WPF
             return "png";
         }
 
-        public static bool GetProcessHidden(string path)
-        {
-            var value = ReadNode(path, "ProcessHidden");
-            if (bool.TryParse(value, out var result))
-                return result;
-            return false;
-        }
-
         // ---------- 内部工具 ----------
 
         private static string ReadNode(string path, string key)
@@ -185,8 +185,12 @@ namespace Real_ESRGAN_GUI_WPF
 
         private static int ParseLocation(string text, int fallback)
         {
-            if (int.TryParse(text, out var value) && value != NoLocation)
+            if (int.TryParse(text, out var value)
+                && value != NoLocation
+                && value != int.MinValue)
+            {
                 return value;
+            }
             return fallback;
         }
 
