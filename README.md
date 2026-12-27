@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="ScreenShot.png" width="300">
+<img src="ScreenShot.png" width="1000">
 
 [English](#english) | [中文](#中文)
 
