@@ -21,7 +21,7 @@ namespace Real_ESRGAN_GUI_WPF
     public static class VulkanGuard
     {
         /// <summary>禁用 AMD 切换显卡图层的环境变量名，取自驱动自带清单的 disable_environment。</summary>
-        private const string DisableAmdLayer = "DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1";
+        internal const string DisableAmdLayer = "DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1";
 
         private const string DriverFiles = "VK_DRIVER_FILES";
         private const string IcdFilenames = "VK_ICD_FILENAMES";
@@ -46,7 +46,8 @@ namespace Real_ESRGAN_GUI_WPF
         /// </summary>
         public static bool TryRestrictToNvidia(ProcessStartInfo startInfo)
         {
-            if (startInfo == null) return false;
+            if (startInfo == null || startInfo.EnvironmentVariables.ContainsKey(DriverFiles)
+                || startInfo.EnvironmentVariables.ContainsKey(IcdFilenames)) return false;
 
             string icd;
             try
@@ -63,7 +64,7 @@ namespace Real_ESRGAN_GUI_WPF
 
             startInfo.EnvironmentVariables[DriverFiles] = icd;
             startInfo.EnvironmentVariables[IcdFilenames] = icd;
-            startInfo.EnvironmentVariables[DisableAmdLayer] = "1";
+            Apply(startInfo);
             return true;
         }
 
@@ -126,6 +127,8 @@ namespace Real_ESRGAN_GUI_WPF
                     continue;
                 }
 
+                // Khronos 将非零 DWORD 标记为停用，不能把它重新指定给子进程。
+                if (!(key.GetValue(name) is int status) || status != 0) continue;
                 string path = Environment.ExpandEnvironmentVariables(name);
                 if (File.Exists(path))
                     return path;

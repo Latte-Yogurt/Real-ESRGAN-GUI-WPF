@@ -1,0 +1,74 @@
+<Window x:Class="Real_ESRGAN_GUI_WPF.AboutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="{Binding Title}" d:Title="关于 Real ESRGAN GUI"
+        Width="380" Height="320"
+        MinWidth="300" MinHeight="300"
+        MaxWidth="380" MaxHeight="320"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        FontFamily="Segoe UI, Microsoft YaHei UI, Microsoft JhengHei UI" FontSize="13"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
+        SourceInitialized="Window_SourceInitialized"
+        Loaded="Window_Loaded">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="4*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="10"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="10"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="10"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="10"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="10"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="6*"/>
+        </Grid.RowDefinitions>
+
+        <Image x:Name="AppIcon" Grid.Row="1" Height="48"
+               HorizontalAlignment="Center"
+                Source="pack://application:,,,/Real_ESRGAN_GUI_WPF;component/Resources/icon/Yoimiya64-1.png"
+               Margin="0,0,0,0"/>
+
+        <TextBlock x:Name="TitleLabel" Grid.Row="3"
+                   FontSize="16" FontWeight="SemiBold"
+                   Text="{Binding ApplicationTitle}" d:Text="Real ESRGAN GUI"
+                   HorizontalAlignment="Center"
+                   Margin="0,0,0,0"/>
+
+        <TextBlock Grid.Row="5" HorizontalAlignment="Center" Margin="0,0,0,0">
+            <Hyperlink x:Name="GithubHyperlink" Command="{Binding GithubCommand}">
+                <TextBlock x:Name="GithubText" FontSize="12" Text="{Binding GithubText}" d:Text="GitHub 主页"/>
+            </Hyperlink>
+        </TextBlock>
+
+        <TextBlock Grid.Row="7" HorizontalAlignment="Center" Margin="0,0,0,0">
+            <Hyperlink x:Name="LicenseHyperlink" Command="{Binding LicenseCommand}">
+                <TextBlock x:Name="LicenseText" FontSize="12" Text="{Binding LicenseText}" d:Text="许可证"/>
+            </Hyperlink>
+        </TextBlock>
+
+        <Button x:Name="ConfirmButton" Grid.Row="9"
+                Width="96" Height="32" FontWeight="SemiBold"
+                Content="{Binding ConfirmText}" d:Content="确定"
+                HorizontalAlignment="Center"
+                Margin="0,4"
+                Command="{Binding ConfirmCommand}"/>
+
+        <TextBlock x:Name="CopyrightLabel" Grid.Row="11"
+                   FontSize="12"
+                    Text="{Binding CopyrightText}" d:Text="Copyright © 2024-2026 LatteYogurt. All rights reserved."
+                   TextWrapping="Wrap"
+                   TextAlignment="Center"
+                   HorizontalAlignment="Stretch"
+                   Margin="0"
+                   Padding="20,0"/>
+    </Grid>
+</Window>

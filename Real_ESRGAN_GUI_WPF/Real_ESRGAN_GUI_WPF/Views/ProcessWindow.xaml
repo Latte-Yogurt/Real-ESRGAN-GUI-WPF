@@ -1,0 +1,82 @@
+<Window x:Class="Real_ESRGAN_GUI_WPF.ProcessWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="{Binding Title}" d:Title="正在处理"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        AllowsTransparency="True"
+        Background="Transparent"
+        WindowStartupLocation="CenterScreen"
+        ShowInTaskbar="True"
+        FontFamily="Segoe UI, Microsoft YaHei UI, Microsoft JhengHei UI" FontSize="13"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
+        Width="396" Height="184"
+        KeyboardNavigation.TabNavigation="Cycle"
+        Closing="Window_Closing">
+
+    <Border x:Name="WindowBorder"
+            Background="White"
+            BorderBrush="#33000000"
+            BorderThickness="1">
+
+        <Grid x:Name="MainGrid" Margin="20,14,20,16">
+            <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0"
+                        Background="Transparent"
+                        MouseLeftButtonDown="TitleArea_MouseLeftButtonDown">
+                <TextBlock x:Name="ProgressTitle" Text="{Binding ProgressTitle}" d:Text="正在处理   50%"
+                           FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </StackPanel>
+
+            <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Orientation="Horizontal" Margin="0">
+                    <Grid x:Name="MinimizeButton"
+                          Background="Transparent"
+                          Width="26" Height="26"
+                          Cursor="Hand"
+                          ToolTip="{Binding MinimizeText}" d:ToolTip="最小化"
+                          KeyboardNavigation.TabIndex="1" Focusable="True">
+
+                    <!-- 最小化/关闭的动作由 ProcessWindow.xaml.cs 直接处理：
+                         关闭等于请求取消，真正关窗由 MainWindow 在任务收尾后执行。 -->
+
+                    <Path Data="M0,8 L9,8" Stroke="YellowGreen" StrokeThickness="2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Grid>
+
+                <Grid Width="10"/>
+                    <Grid x:Name="CloseButton"
+                          Background="Transparent"
+                          Width="26" Height="26"
+                          Cursor="Hand"
+                          ToolTip="{Binding CancelText}" d:ToolTip="取消"
+                          KeyboardNavigation.TabIndex="2" Focusable="True"
+                          IsEnabled="{Binding IsCancelEnabled}">
+
+                    <Path Data="M0,0 L9,9 M0,9 L9,0" Stroke="Red" StrokeThickness="2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Grid>
+            </StackPanel>
+
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="PromptText" Text="{Binding StatusText}" ToolTip="{Binding StatusText}"
+                           d:Text="第 2 / 3 张  ·  示例图片.png" d:ToolTip="第 2 / 3 张  ·  示例图片.png"
+                           VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Left"
+                           LineHeight="20" MaxHeight="40" TextTrimming="CharacterEllipsis"/>
+                <Grid Height="10"/>
+                <ProgressBar x:Name="ProcessBar" Height="6" BorderThickness="0" Minimum="0" Maximum="100" Value="{Binding Progress, Mode=OneWay}" d:Value="50"/>
+            </StackPanel>
+
+            <Grid HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="CancelButton" Grid.Column="1" Content="{Binding CancelText}" d:Content="取消" Width="96" Height="32" FontWeight="SemiBold"
+                        Background="Transparent" TabIndex="0" IsCancel="True"
+                        Command="{Binding CancelCommand}" IsEnabled="{Binding IsCancelEnabled}"/>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

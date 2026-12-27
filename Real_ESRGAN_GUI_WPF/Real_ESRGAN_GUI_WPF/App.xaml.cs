@@ -1,38 +1,45 @@
-﻿using System;
+using System;
+using System.Threading.Tasks;
 using System.Windows;
 
 namespace Real_ESRGAN_GUI_WPF
 {
     public partial class App : Application
     {
-        protected override void OnStartup(StartupEventArgs e)
+        protected override async void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
-
+            // 初始化及图标拖放模式中，最后一个提示窗关闭并不代表任务完成。
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
             try
             {
-                var main = new MainWindow(e.Args);
-
-                // 主进程退出（含崩溃/被结束）时先强杀仍在运行的引擎，防止孤儿进程
-                AppDomain.CurrentDomain.ProcessExit += (s, a) => main.KillEngineIfRunning();
-                AppDomain.CurrentDomain.UnhandledException += (s, a) => main.KillEngineIfRunning();
-
-                // 被文件关联或"发送到"唤起时，参数处理完就没必要再显示界面了
+                var session = await Task.Run(AppSession.Open);
+                var main = new MainWindow(e.Args, session);
+                MainWindow = main;
                 if (main.CloseRequested)
                 {
+                    await MessageService.WaitForIdleAsync();
                     Shutdown(main.ExitCode);
                     return;
                 }
 
-                MainWindow = main;
+                AppDomain.CurrentDomain.ProcessExit += (s, a) => main.KillEngineIfRunning();
+                AppDomain.CurrentDomain.UnhandledException += (s, a) => main.KillEngineIfRunning();
+                if (main.HasStartupFiles)
+                {
+                    await main.RunStartupAsync();
+                    Shutdown(main.ExitCode);
+                    return;
+                }
+
+                ShutdownMode = ShutdownMode.OnMainWindowClose;
                 main.Show();
             }
             catch (Exception ex)
             {
-                // 启动期异常不能静默吞掉，否则命令行批处理会以退出码 0 假成功
-                MessageBox.Show(string.Format(Localization.Get("GenericError"), ex.Message),
-                    Localization.Get("ErrorTitle"), MessageBoxButton.OK, MessageBoxImage.Error);
-                Environment.Exit(1);
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                await MessageService.ShowErrorAsync(string.Format(Localization.Get("GenericError"), ex.Message));
+                Shutdown(1);
             }
         }
     }

@@ -4,18 +4,6 @@ using System.Text;
 
 namespace Real_ESRGAN_GUI_WPF
 {
-    /// <summary>一次硬件探测的字节读数；只读系统状态，不修改任何设置。</summary>
-    internal sealed class HardwareMemorySample
-    {
-        internal long TotalPhysicalMemoryBytes;
-        internal long AvailablePhysicalMemoryBytes;
-        internal long SelectedGpuMemoryBytes;
-        internal int SelectedGpuIndex = -1;
-        internal string SelectedGpuName = string.Empty;
-        internal bool VulkanProbeSucceeded;
-        internal string Diagnostic = string.Empty;
-    }
-
     /// <summary>硬件探测来源；测试可注入替身，生产实现读取 Win32/Vulkan。</summary>
     internal interface IHardwareMemoryProbe
     {
@@ -29,6 +17,8 @@ namespace Real_ESRGAN_GUI_WPF
     /// </summary>
     internal sealed class SystemHardwareMemoryProbe : IHardwareMemoryProbe
     {
+        private static readonly object ProbeGate = new object();
+
         public HardwareMemorySample Read()
         {
             var sample = new HardwareMemorySample();
@@ -36,18 +26,20 @@ namespace Real_ESRGAN_GUI_WPF
 
             // 引擎子进程会通过 VulkanGuard.Apply 设置该变量；探测期间在临时进程环境
             // 做同样设置，使探测枚举顺序与引擎一致，探测结束后恢复原值，不影响用户环境。
-            string layerKey = "DISABLE_LAYER_AMD_SWITCHABLE_GRAPHICS_1";
-            string previous = Environment.GetEnvironmentVariable(layerKey);
-            try
+            lock (ProbeGate)
             {
-                if (previous == null)
-                    Environment.SetEnvironmentVariable(layerKey, "1", EnvironmentVariableTarget.Process);
-                ReadVulkan(sample);
-            }
-            finally
-            {
-                if (previous == null)
-                    Environment.SetEnvironmentVariable(layerKey, null, EnvironmentVariableTarget.Process);
+                const string key = VulkanGuard.DisableAmdLayer;
+                bool temporary = Environment.GetEnvironmentVariable(key) == null;
+                try
+                {
+                    if (temporary) Environment.SetEnvironmentVariable(key, "1");
+                    ReadVulkan(sample);
+                }
+                finally
+                {
+                    if (temporary && Environment.GetEnvironmentVariable(key) == "1")
+                        Environment.SetEnvironmentVariable(key, null);
+                }
             }
             return sample;
         }
@@ -60,9 +52,9 @@ namespace Real_ESRGAN_GUI_WPF
                 status.dwLength = (uint)Marshal.SizeOf(typeof(MemoryStatusEx));
                 if (GlobalMemoryStatusEx(ref status))
                 {
-                    sample.TotalPhysicalMemoryBytes = (long)Math.Min(status.ullTotalPhys, (ulong)long.MaxValue);
                     sample.AvailablePhysicalMemoryBytes = (long)Math.Min(status.ullAvailPhys, (ulong)long.MaxValue);
                 }
+                else sample.Diagnostic += "RAM 探测失败：" + Marshal.GetLastWin32Error() + "。";
             }
             catch (Exception ex)
             {
@@ -91,13 +83,14 @@ namespace Real_ESRGAN_GUI_WPF
                     pApplicationInfo = appInfo
                 };
 
-                int result = vkCreateInstance(ref createInfo, IntPtr.Zero, out instance);
-                if (result != 0 || instance == IntPtr.Zero)
+                int result = vkCreateInstance(ref createInfo, IntPtr.Zero, out IntPtr created);
+                if (result != 0 || created == IntPtr.Zero)
                 {
                     sample.Diagnostic += "Vulkan 实例创建失败（" + result + "）。";
                     return;
                 }
 
+                instance = created;
                 uint deviceCount = 0;
                 int enumResult = vkEnumeratePhysicalDevices(instance, ref deviceCount, null);
                 if ((enumResult != 0 && enumResult != 5) || deviceCount == 0)
@@ -174,7 +167,6 @@ namespace Real_ESRGAN_GUI_WPF
                 if (bestIndex >= 0 && bestMemory > 0)
                 {
                     sample.SelectedGpuIndex = bestIndex;
-                    sample.SelectedGpuName = bestName;
                     sample.SelectedGpuMemoryBytes = bestMemory;
                     sample.VulkanProbeSucceeded = true;
                     sample.Diagnostic += "Vulkan 选择 GPU[" + bestIndex + "] " + bestName
